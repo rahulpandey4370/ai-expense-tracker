@@ -212,9 +212,21 @@ export const NVIDIA_CATALOG: CatalogModel[] = [
 
 /**
  * The app's default model (every task, SMS and split voice, and the picker's first choice):
- * free on NVIDIA, fast, tool-capable and reads receipt images. Safe to import on the client.
+ * GPT-6 Luna on the Azure deployment, billed to Azure credits. Safe to import on the client.
  */
-export const DEFAULT_MODEL = 'nvidia::nvidia/nemotron-3.5-super-vl-120b-a12b';
+export const DEFAULT_MODEL = 'azure-openai::gpt-6-luna';
+/** Used when the Azure Luna deployment isn't registered: free on NVIDIA, tool-capable, reads images. */
+export const FALLBACK_DEFAULT_MODEL = 'nvidia::nvidia/nemotron-3.5-super-vl-120b-a12b';
+
+/**
+ * Picker details for known Azure deployments (ids in AI_MODELS). Checked live 2026-12-01:
+ * context 1.05M (published), output capped at 128K by the deployment; the deployments'
+ * per-minute token limits (Luna 100K, Terra 150K) cap a single request lower in practice.
+ */
+export const AZURE_DEPLOYMENT_INFO: Record<string, Pick<CatalogModel, 'label' | 'tags' | 'contextWindow' | 'inputPerMTok' | 'outputPerMTok' | 'notes'>> = {
+  'gpt-6-luna': { label: 'GPT-6 Luna (Azure)', tags: ['cheap', 'fast'], contextWindow: 1_050_000, inputPerMTok: 0.1, outputPerMTok: 0.5, notes: 'The app default — billed to Azure credits.' },
+  'gpt-6.1-terra': { label: 'GPT-6.1 Terra (Azure)', tags: ['balanced'], contextWindow: 1_050_000, inputPerMTok: 1, outputPerMTok: 5, notes: 'Stronger mid tier — billed to Azure credits.' },
+};
 
 export const TAG_LABELS: Record<ModelTag, string> = {
   flagship: 'Most capable',

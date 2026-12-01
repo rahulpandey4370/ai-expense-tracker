@@ -1,4 +1,4 @@
-import { resolveCatalog, isProviderConfigured, providerApiKey, type ModelTag } from '@/lib/model-catalog';
+import { resolveCatalog, isProviderConfigured, providerApiKey, AZURE_DEPLOYMENT_INFO, type ModelTag } from '@/lib/model-catalog';
 
 /**
  * Dynamic AI model registry driven entirely by environment variables.
@@ -97,7 +97,8 @@ function buildAzureModelInfo(id: string): ModelInfo {
     key: `azure-openai::${id}`,
     id,
     provider: 'azure-openai',
-    label: id,
+    ...AZURE_DEPLOYMENT_INFO[id],
+    label: AZURE_DEPLOYMENT_INFO[id]?.label ?? id,
     deployment,
     endpoint,
     apiKey,

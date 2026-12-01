@@ -118,6 +118,22 @@ function getAnthropicClient(): Anthropic {
   return anthropicClient;
 }
 
+const azureResponsesClients = new Map<string, OpenAI>();
+
+/**
+ * Azure OpenAI's v1 API (<resource>/openai/v1) for the Responses API. GPT-6.x deployments only
+ * accept function tools there ("use /v1/responses"), so Azure tool calls go through this client.
+ */
+function getAzureResponsesClient(config: ModelInfo): OpenAI {
+  if (!config.endpoint || !config.apiKey) getAzureClient(config); // throws the usual "credentials not configured" error
+  const baseURL = `${new URL(config.endpoint!).origin}/openai/v1`;
+  const cacheKey = `${baseURL}|${config.apiKey}`;
+  if (!azureResponsesClients.has(cacheKey)) {
+    azureResponsesClients.set(cacheKey, new OpenAI({ baseURL, apiKey: config.apiKey, defaultHeaders: { 'api-key': config.apiKey } }));
+  }
+  return azureResponsesClients.get(cacheKey)!;
+}
+
 let nvidiaClient: OpenAI | undefined;
 
 /** NVIDIA build.nvidia.com: free, OpenAI-compatible. Some models hang there, so cap the wait. */
@@ -386,9 +402,9 @@ function getQuirks(modelKey: string): ChatParamQuirks {
     quirks = { tokenParamsTried: new Set(), drop: new Set() };
     // Known up front: OpenAI's reasoning models (GPT-5 family, o-series) reject any
     // temperature but the default. Learning it from a 400 on every cold start cost
-    // a failed call (~1.3s) per request on serverless.
+    // a failed call (~1.3s) per request on serverless. (gpt-6.x on Azure behaves the same.)
     const id = modelKey.split('::').pop() ?? modelKey;
-    if (/^(gpt-5|o\d)/i.test(id)) quirks.drop.add('temperature');
+    if (/^(gpt-[5-9]|o\d)/i.test(id)) quirks.drop.add('temperature');
     quirksByModel.set(modelKey, quirks);
   }
   return quirks;
@@ -804,6 +820,12 @@ export async function callToolChatLLM(
   if (provider === 'google-ai') throw new Error('Gemini tool calls go through ADK’s Gemini model, not callToolChatLLM.');
   // Current OpenAI reasoning models only take function tools on the Responses API.
   if (provider === 'openai') return openAIResponsesToolChat(modelId, messages, tools, config);
+  if (provider === 'azure-openai') {
+    const azureConfig = getModelConfig(modelId);
+    if (azureConfig?.endpoint && !isInferenceEndpoint(azureConfig.endpoint)) {
+      return openAIResponsesToolChat(modelId, messages, tools, config, getAzureResponsesClient(azureConfig), azureConfig.deployment ?? azureConfig.id);
+    }
+  }
 
   const { client, apiModel, tokenParam } = chatCompletionsTarget(modelId);
 
@@ -845,9 +867,10 @@ async function openAIResponsesToolChat(
   modelId: string,
   messages: ToolChatMessage[],
   tools: ToolSpec[],
-  config?: LLMConfig
+  config?: LLMConfig,
+  client: OpenAI = getOpenAIClient(),
+  apiModel: string = getModelConfig(modelId)?.id ?? modelId
 ): Promise<{ text: string; toolCalls: ToolCall[] }> {
-  const client = getOpenAIClient();
   const instructions = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
   const input: any[] = [];
   for (const m of messages) {
@@ -860,7 +883,7 @@ async function openAIResponsesToolChat(
   }
   // No temperature: the reasoning models reject it, and the tool loop doesn't need it.
   const body: any = {
-    model: getModelConfig(modelId)?.id ?? modelId,
+    model: apiModel,
     ...(instructions ? { instructions } : {}),
     input,
     ...(tools.length ? { tools: tools.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })) } : {}),

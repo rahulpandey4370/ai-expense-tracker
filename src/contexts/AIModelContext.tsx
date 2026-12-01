@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { AIModel } from '@/lib/types';
-import { DEFAULT_MODEL } from '@/lib/model-catalog';
+import { DEFAULT_MODEL, FALLBACK_DEFAULT_MODEL } from '@/lib/model-catalog';
 
 export type AIProvider = 'azure-openai' | 'google-ai' | 'openai' | 'anthropic' | 'nvidia';
 export type ModelTag = 'flagship' | 'balanced' | 'cheap' | 'fast' | 'reasoning' | 'legacy';
@@ -35,12 +35,13 @@ interface AIModelContextType {
 
 const AIModelContext = createContext<AIModelContextType | undefined>(undefined);
 
-// v2 (2026-12-01): the default moved from OpenAI Luna to NVIDIA, so picks saved under the old key
-// are left behind once and every device starts on the new default.
-const AI_MODEL_STORAGE_KEY = "finwiseAIModel.v2";
+// v3 (2026-12-01): the default moved (v2: OpenAI Luna → NVIDIA; v3: → Azure GPT-6 Luna), so picks
+// saved under an older key are left behind once and every device starts on the new default.
+const AI_MODEL_STORAGE_KEY = "finwiseAIModel.v3";
 
 function getDefaultModel(models: ModelInfo[]): AIModel {
   if (models.some(m => m.key === DEFAULT_MODEL)) return DEFAULT_MODEL;
+  if (models.some(m => m.key === FALLBACK_DEFAULT_MODEL)) return FALLBACK_DEFAULT_MODEL;
   if (models.length > 0) return models[0].key;
   return 'gpt-5.4';
 }

@@ -4,9 +4,10 @@
 import { getSupabase } from '@/lib/supabase';
 import { redactSms } from '@/lib/sms';
 import { parseTransactionsFromText } from '@/ai/flows/parse-transactions-flow';
-import { DEFAULT_MODEL } from '@/lib/model-catalog';
+import { getDefaultModelForTask } from '@/lib/task-models';
 
-export const SMS_MODEL = DEFAULT_MODEL;
+// The transaction-parsing default: Azure GPT-6 Luna (or the NVIDIA fallback); AI_TASK_TRANSACTION_PARSING overrides.
+export const SMS_MODEL = getDefaultModelForTask('transaction_parsing');
 const FALLBACK_CATEGORY = /^(others?|misc(ellaneous)?|general|uncategori[sz]ed)$/i;
 const EXPENSE_TYPES = ['need', 'want', 'investment', 'investment_expense'] as const;
 type ExpenseType = (typeof EXPENSE_TYPES)[number];
