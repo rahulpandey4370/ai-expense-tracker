@@ -19,10 +19,11 @@ const PROVIDER_META: Record<AIProvider, { label: string; icon: typeof Bot; iconC
   openai:         { label: 'OpenAI',             icon: Cpu,      iconClass: 'text-emerald-600' },
   'google-ai':    { label: 'Google Gemini',      icon: Sparkles, iconClass: 'text-yellow-500' },
   'azure-openai': { label: 'Azure AI Foundry',   icon: Cloud,    iconClass: 'text-blue-500' },
+  nvidia:         { label: 'NVIDIA (free)',      icon: Cpu,      iconClass: 'text-lime-600' },
 };
 
 // Direct providers first — they're the ones a user picks deliberately.
-const PROVIDER_ORDER: AIProvider[] = ['anthropic', 'openai', 'google-ai', 'azure-openai'];
+const PROVIDER_ORDER: AIProvider[] = ['anthropic', 'openai', 'google-ai', 'azure-openai', 'nvidia'];
 
 const TAG_STYLES: Record<ModelTag, string> = {
   flagship:  'bg-purple-500/15 text-purple-700 dark:text-purple-300',

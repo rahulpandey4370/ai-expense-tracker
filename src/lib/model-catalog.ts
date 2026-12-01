@@ -13,7 +13,7 @@
  * `AI_EXTRA_ANTHROPIC_MODELS` to append to them.
  */
 
-export type CatalogProvider = 'openai' | 'anthropic';
+export type CatalogProvider = 'openai' | 'anthropic' | 'nvidia';
 
 /** Shown as a pill in the model picker so the tradeoff is visible at a glance. */
 export type ModelTag = 'flagship' | 'balanced' | 'cheap' | 'fast' | 'reasoning' | 'legacy';
@@ -188,6 +188,28 @@ export const OPENAI_CATALOG: CatalogModel[] = [
   },
 ];
 
+/**
+ * NVIDIA build.nvidia.com — free OpenAI-compatible endpoint (NVIDIA_API_KEY).
+ * Free tier: roughly 40 requests/min per account, evaluation use only, no SLA.
+ * Ids from GET /v1/models on 2026-12-01; context set to 1M for every model
+ * (some actually serve less by default, e.g. Nemotron 3 Ultra defaults to 256K).
+ */
+const nvidia = (id: string, label: string, tags: ModelTag[], notes: string): CatalogModel => ({
+  id, provider: 'nvidia', label, tags, inputPerMTok: 0, outputPerMTok: 0, contextWindow: 1_000_000, notes,
+});
+export const NVIDIA_CATALOG: CatalogModel[] = [
+  nvidia('moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro', ['flagship', 'reasoning'], 'Strongest model here, but was timing out on NVIDIA as of 1 Dec 2026.'),
+  nvidia('mistralai/mistral-large-4-1t-a52b', 'Mistral Large 4', ['flagship'], 'Best model that works; speed varies (3s to over a minute).'),
+  nvidia('nvidia/nemotron-3-ultra-550b-a55b', 'Nemotron 3 Ultra', ['reasoning'], 'NVIDIA’s largest model; good with long inputs.'),
+  nvidia('stepfun-ai/step-5-preview', 'Step 5 (preview)', ['balanced'], 'Solid all-rounder.'),
+  nvidia('minimaxai/minimax-m3.1-flash', 'MiniMax M3.1 Flash', ['fast'], 'Quick replies.'),
+  nvidia('z-ai/glm-5.3-flash', 'GLM 5.3 Flash', ['fast'], 'Was not responding on NVIDIA as of 1 Dec 2026.'),
+  nvidia('nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron 3.5 Super VL', ['balanced'], 'Fast, and can read receipt images.'),
+  nvidia('nvidia/nemotron-3.5-lightning-30b-a3b', 'Nemotron 3.5 Lightning', ['reasoning', 'fast'], 'Thinks before answering.'),
+  nvidia('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'Nemotron 3 Nano Omni', ['reasoning', 'cheap'], 'Small reasoning model.'),
+  nvidia('poolside/laguna-xs-2.1', 'Laguna XS 2.1', ['fast', 'cheap'], 'Fastest of these; light tasks.'),
+];
+
 export const TAG_LABELS: Record<ModelTag, string> = {
   flagship: 'Most capable',
   balanced: 'Balanced',
@@ -207,9 +229,9 @@ function parseIds(raw: string | undefined): string[] {
  * label so a brand-new model can be used the day it ships, no code change.
  */
 export function resolveCatalog(provider: CatalogProvider): CatalogModel[] {
-  const base = provider === 'anthropic' ? ANTHROPIC_CATALOG : OPENAI_CATALOG;
-  const overrideEnv = provider === 'anthropic' ? process.env.ANTHROPIC_MODELS : process.env.OPENAI_MODELS;
-  const extraEnv = provider === 'anthropic' ? process.env.AI_EXTRA_ANTHROPIC_MODELS : process.env.AI_EXTRA_OPENAI_MODELS;
+  const base = { anthropic: ANTHROPIC_CATALOG, openai: OPENAI_CATALOG, nvidia: NVIDIA_CATALOG }[provider];
+  const overrideEnv = { anthropic: process.env.ANTHROPIC_MODELS, openai: process.env.OPENAI_MODELS, nvidia: process.env.NVIDIA_MODELS }[provider];
+  const extraEnv = { anthropic: process.env.AI_EXTRA_ANTHROPIC_MODELS, openai: process.env.AI_EXTRA_OPENAI_MODELS, nvidia: process.env.AI_EXTRA_NVIDIA_MODELS }[provider];
 
   const known = new Map(base.map(m => [m.id, m]));
   const toModel = (id: string): CatalogModel =>
@@ -226,6 +248,11 @@ export function resolveCatalog(provider: CatalogProvider): CatalogModel[] {
 
 /** True when the provider has a usable API key configured. */
 export function isProviderConfigured(provider: CatalogProvider): boolean {
-  const key = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
+  const key = providerApiKey(provider);
   return Boolean(key && key.trim());
+}
+
+/** The env key each catalog provider authenticates with. */
+export function providerApiKey(provider: CatalogProvider): string | undefined {
+  return { anthropic: process.env.ANTHROPIC_API_KEY, openai: process.env.OPENAI_API_KEY, nvidia: process.env.NVIDIA_API_KEY }[provider];
 }

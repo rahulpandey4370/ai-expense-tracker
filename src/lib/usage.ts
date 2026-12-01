@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getSupabase } from '@/lib/supabase';
 import { detectProvider } from '@/lib/model-registry';
-import { ANTHROPIC_CATALOG, OPENAI_CATALOG } from '@/lib/model-catalog';
+import { ANTHROPIC_CATALOG, NVIDIA_CATALOG, OPENAI_CATALOG } from '@/lib/model-catalog';
 
 export interface TokenUsage {
   input: number;        // all input tokens, cached included
@@ -27,7 +27,7 @@ export const withAiFeature = <T>(feature: string, fn: () => Promise<T>): Promise
 export function estimateCostUsd(modelKey: string, u: TokenUsage): number | null {
   // Prices come from the static catalog (never the runtime config, which carries API keys).
   const id = modelKey.includes('::') ? modelKey.split('::')[1] : modelKey;
-  const m = [...OPENAI_CATALOG, ...ANTHROPIC_CATALOG].find(c => c.id === id);
+  const m = [...OPENAI_CATALOG, ...ANTHROPIC_CATALOG, ...NVIDIA_CATALOG].find(c => c.id === id);
   if (m?.inputPerMTok == null || m.outputPerMTok == null) return null;
   const cached = u.cached ?? 0, write = u.cacheWrite ?? 0;
   const fresh = Math.max(0, u.input - cached - write);

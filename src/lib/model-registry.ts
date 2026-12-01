@@ -1,4 +1,4 @@
-import { resolveCatalog, isProviderConfigured, type ModelTag } from '@/lib/model-catalog';
+import { resolveCatalog, isProviderConfigured, providerApiKey, type ModelTag } from '@/lib/model-catalog';
 
 /**
  * Dynamic AI model registry driven entirely by environment variables.
@@ -14,7 +14,7 @@ import { resolveCatalog, isProviderConfigured, type ModelTag } from '@/lib/model
  *   are reused for any model that doesn't have per-model overrides.
  */
 
-export type AIProvider = 'azure-openai' | 'google-ai' | 'openai' | 'anthropic';
+export type AIProvider = 'azure-openai' | 'google-ai' | 'openai' | 'anthropic' | 'nvidia';
 
 export interface ModelInfo {
   /**
@@ -112,9 +112,9 @@ function buildAzureModelInfo(id: string): ModelInfo {
 export function getAvailableModels(): ModelInfo[] {
   const models: ModelInfo[] = [...DEFAULT_GEMINI_MODELS];
 
-  // Direct OpenAI / Anthropic. Listed only when the provider's key is set, so
+  // Direct OpenAI / Anthropic / NVIDIA. Listed only when the provider's key is set, so
   // the picker never offers a model that is guaranteed to fail on click.
-  for (const provider of ['anthropic', 'openai'] as const) {
+  for (const provider of ['anthropic', 'openai', 'nvidia'] as const) {
     if (!isProviderConfigured(provider)) continue;
     for (const m of resolveCatalog(provider)) {
       models.push({
@@ -127,7 +127,7 @@ export function getAvailableModels(): ModelInfo[] {
         outputPerMTok: m.outputPerMTok,
         contextWindow: m.contextWindow,
         notes: m.notes,
-        apiKey: provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY,
+        apiKey: providerApiKey(provider),
       });
     }
   }
@@ -224,7 +224,7 @@ export function detectProvider(idOrKey: string): AIProvider {
   // Explicit prefix wins even if the model isn't registered.
   const [maybeProvider] = idOrKey.split('::');
   if (maybeProvider !== idOrKey) {
-    if (maybeProvider === 'openai' || maybeProvider === 'anthropic'
+    if (maybeProvider === 'openai' || maybeProvider === 'anthropic' || maybeProvider === 'nvidia'
       || maybeProvider === 'google-ai' || maybeProvider === 'azure-openai') {
       return maybeProvider;
     }

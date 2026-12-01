@@ -5,7 +5,7 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import { useToast } from '@/hooks/use-toast';
 import { AIModel } from '@/lib/types';
 
-export type AIProvider = 'azure-openai' | 'google-ai' | 'openai' | 'anthropic';
+export type AIProvider = 'azure-openai' | 'google-ai' | 'openai' | 'anthropic' | 'nvidia';
 export type ModelTag = 'flagship' | 'balanced' | 'cheap' | 'fast' | 'reasoning' | 'legacy';
 
 /**

@@ -118,6 +118,50 @@ function getAnthropicClient(): Anthropic {
   return anthropicClient;
 }
 
+let nvidiaClient: OpenAI | undefined;
+
+/** NVIDIA build.nvidia.com: free, OpenAI-compatible. Some models hang there, so cap the wait. */
+function getNvidiaClient(): OpenAI {
+  const apiKey = process.env.NVIDIA_API_KEY;
+  if (!apiKey) {
+    throw new Error('NVIDIA_API_KEY is not set. Add it to .env to use NVIDIA models.');
+  }
+  if (!nvidiaClient) {
+    nvidiaClient = new OpenAI({
+      apiKey,
+      baseURL: process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1',
+      timeout: 120_000,
+      maxRetries: 1,
+    });
+  }
+  return nvidiaClient;
+}
+
+/**
+ * Client, wire model name and token-cap spelling for the chat-completions
+ * providers (Azure deployments and NVIDIA), which share every code path below.
+ */
+function chatCompletionsTarget(modelId: string): {
+  client: OpenAI | AzureOpenAI; apiModel: string; tokenParam: 'max_tokens' | 'max_completion_tokens'; label: string;
+} {
+  const modelConfig = getModelConfig(modelId);
+  if (modelConfig?.provider === 'nvidia') {
+    return { client: getNvidiaClient(), apiModel: modelConfig.id, tokenParam: 'max_tokens', label: `NVIDIA (${modelConfig.id})` };
+  }
+  if (!modelConfig) {
+    throw new Error(`Model "${modelId}" is not registered. Check AI_MODELS env var.`);
+  }
+  const isInference = isInferenceEndpoint(modelConfig.endpoint || '');
+  return {
+    client: getAzureClient(modelConfig),
+    apiModel: isInference ? modelConfig.id : modelConfig.deployment!,
+    // Azure AI Inference deployments (Llama, DeepSeek, Kimi, Grok) speak the
+    // older dialect; Azure OpenAI Service deployments are reasoning-era.
+    tokenParam: isInference ? 'max_tokens' : 'max_completion_tokens',
+    label: `Azure OpenAI (${modelId})`,
+  };
+}
+
 /**
  * Non-streaming ceiling. Sized so adaptive thinking (on by default for the
  * current Claude models) has room to reason and still emit a full answer,
@@ -499,6 +543,7 @@ export async function callStructuredLLM<T extends ZodSchema>(
 
   switch (provider) {
     case 'azure-openai':
+    case 'nvidia':
       return callAzureStructured(modelId, promptTemplate, input, outputSchema, config);
     case 'openai':
       return callOpenAIStructured(modelId, promptTemplate, input, outputSchema, config);
@@ -630,13 +675,7 @@ async function callAzureStructured<T extends ZodSchema>(
   outputSchema: T,
   config?: LLMConfig
 ): Promise<z.infer<T>> {
-  const modelConfig = getModelConfig(modelId);
-  if (!modelConfig) {
-    throw new Error(`Model "${modelId}" is not registered. Check AI_MODELS env var.`);
-  }
-
-  const client = getAzureClient(modelConfig);
-  const isInference = isInferenceEndpoint(modelConfig.endpoint || '');
+  const { client, apiModel, tokenParam, label } = chatCompletionsTarget(modelId);
   // Same reason as the OpenAI path: `response_format: json_object` is rejected
   // unless the word "json" appears in the messages, and if the provider turns
   // out to reject response_format altogether this instruction is what keeps
@@ -662,23 +701,21 @@ async function callAzureStructured<T extends ZodSchema>(
     client,
     modelId,
     {
-      model: isInference ? modelConfig.id : modelConfig.deployment!,
+      model: apiModel,
       messages: messages as any[],
       response_format: { type: 'json_object' },
       stream: false,
     },
     config,
-    // Azure AI Inference deployments (Llama, DeepSeek, Kimi, Grok) speak the
-    // older dialect; Azure OpenAI Service deployments are reasoning-era.
-    isInference ? 'max_tokens' : 'max_completion_tokens'
+    tokenParam
   );
 
   const content = (response as any).choices?.[0]?.message?.content;
   if (!content) {
-    throw new Error(`Azure OpenAI (${modelId}) returned an empty response.`);
+    throw new Error(`${label} returned an empty response.`);
   }
 
-  return parseModelJson(content, outputSchema, `Azure OpenAI (${modelId})`);
+  return parseModelJson(content, outputSchema, label);
 }
 
 async function callGeminiStructured<T extends ZodSchema>(
@@ -732,6 +769,7 @@ export async function callChatLLM(
 
   switch (provider) {
     case 'azure-openai':
+    case 'nvidia':
       return callAzureChat(modelId, messages, config);
     case 'openai':
       return callOpenAIChat(modelId, messages, config);
@@ -767,12 +805,7 @@ export async function callToolChatLLM(
   // Current OpenAI reasoning models only take function tools on the Responses API.
   if (provider === 'openai') return openAIResponsesToolChat(modelId, messages, tools, config);
 
-  const isAzure = provider === 'azure-openai';
-  const modelConfig = getModelConfig(modelId);
-  if (isAzure && !modelConfig) throw new Error(`Model "${modelId}" is not registered. Check AI_MODELS env var.`);
-  const client = isAzure ? getAzureClient(modelConfig!) : getOpenAIClient();
-  const isInference = isAzure && isInferenceEndpoint(modelConfig!.endpoint || '');
-  const apiModel = isAzure ? (isInference ? modelConfig!.id : modelConfig!.deployment!) : (modelConfig?.id ?? modelId);
+  const { client, apiModel, tokenParam } = chatCompletionsTarget(modelId);
 
   const oaMessages = messages.map(m => {
     if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
@@ -797,7 +830,7 @@ export async function callToolChatLLM(
       ...(tools.length ? { tools: tools.map(t => ({ type: 'function', function: t })) } : {}),
     },
     config,
-    isInference ? 'max_tokens' : 'max_completion_tokens'
+    tokenParam
   );
   const msg = (response as any).choices?.[0]?.message ?? {};
   const toolCalls: ToolCall[] = (msg.tool_calls ?? []).map((c: any) => ({
@@ -966,23 +999,14 @@ async function callAzureChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   config?: LLMConfig
 ): Promise<string> {
-  const modelConfig = getModelConfig(modelId);
-  if (!modelConfig) {
-    throw new Error(`Model "${modelId}" is not registered. Check AI_MODELS env var.`);
-  }
-
-  const client = getAzureClient(modelConfig);
-  const isInference = isInferenceEndpoint(modelConfig.endpoint || '');
+  const { client, apiModel, tokenParam } = chatCompletionsTarget(modelId);
 
   const response = await chatCompletionsAdaptive(
     client,
     modelId,
-    {
-      model: isInference ? modelConfig.id : modelConfig.deployment!,
-      messages: messages as any[],
-    },
+    { model: apiModel, messages: messages as any[] },
     config,
-    isInference ? 'max_tokens' : 'max_completion_tokens'
+    tokenParam
   );
 
   return (response as any).choices?.[0]?.message?.content || '';
