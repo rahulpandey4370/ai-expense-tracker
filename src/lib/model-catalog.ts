@@ -210,6 +210,12 @@ export const NVIDIA_CATALOG: CatalogModel[] = [
   nvidia('poolside/laguna-xs-2.1', 'Laguna XS 2.1', ['fast', 'cheap'], 'Fastest of these; light tasks.'),
 ];
 
+/**
+ * The app's default model (every task, SMS and split voice, and the picker's first choice):
+ * free on NVIDIA, fast, tool-capable and reads receipt images. Safe to import on the client.
+ */
+export const DEFAULT_MODEL = 'nvidia::nvidia/nemotron-3.5-super-vl-120b-a12b';
+
 export const TAG_LABELS: Record<ModelTag, string> = {
   flagship: 'Most capable',
   balanced: 'Balanced',

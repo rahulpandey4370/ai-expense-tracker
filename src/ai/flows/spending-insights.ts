@@ -20,7 +20,7 @@ const SpendingInsightsInputSchema = z.object({
   insightType: z.enum(['default', 'cost_cutter', 'growth_investor']).optional().default('default'),
   selectedMonth: z.number().min(0).max(11).describe("The selected month for analysis (0=Jan, 11=Dec)."),
   selectedYear: z.number().describe("The selected year for analysis."),
-  model: z.string().optional().default('gemini-2.5-flash'),
+  model: z.string().optional(), // unset → the task default (getDefaultModelForTask('insights'))
 });
 
 export type SpendingInsightsInput = z.infer<typeof SpendingInsightsInputSchema>;

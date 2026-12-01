@@ -11,10 +11,13 @@
  *   1. User override (passed from UI / localStorage per task)
  *   2. Task-specific env var (e.g. AI_TASK_CHAT=gpt-5.4)
  *   3. Global default env var (AI_DEFAULT_MODEL)
- *   4. Legacy Azure deployment name (AZURE_OPENAI_DEPLOYMENT_NAME)
- *   5. Ultimate fallback env var (AI_FALLBACK_MODEL)
- *   6. Hardcoded safe fallback (gpt-5.4)
+ *   4. DEFAULT_MODEL (NVIDIA) when NVIDIA_API_KEY is set
+ *   5. Legacy Azure deployment name (AZURE_OPENAI_DEPLOYMENT_NAME)
+ *   6. Ultimate fallback env var (AI_FALLBACK_MODEL)
+ *   7. Hardcoded safe fallback (gpt-5.4)
  */
+
+import { DEFAULT_MODEL } from '@/lib/model-catalog';
 
 export type AITask =
   | 'transaction_parsing'
@@ -77,17 +80,22 @@ export function getDefaultModelForTask(task: AITask): string {
     return process.env.AI_DEFAULT_MODEL;
   }
 
-  // 3. Legacy Azure deployment (backward compat)
+  // 3. The app default on NVIDIA (free), whenever NVIDIA is configured
+  if (process.env.NVIDIA_API_KEY) {
+    return DEFAULT_MODEL;
+  }
+
+  // 4. Legacy Azure deployment (backward compat)
   if (process.env.AZURE_OPENAI_DEPLOYMENT_NAME) {
     return process.env.AZURE_OPENAI_DEPLOYMENT_NAME;
   }
 
-  // 4. Ultimate fallback env var
+  // 5. Ultimate fallback env var
   if (process.env.AI_FALLBACK_MODEL) {
     return process.env.AI_FALLBACK_MODEL;
   }
 
-  // 5. Hardcoded safe fallback
+  // 6. Hardcoded safe fallback
   return 'gpt-5.4';
 }
 
@@ -96,5 +104,5 @@ export function getDefaultModelForTask(task: AITask): string {
  * or globally selected model is invalid / unavailable.
  */
 export function getUltimateFallbackModel(): string {
-  return process.env.AI_FALLBACK_MODEL || process.env.AZURE_OPENAI_DEPLOYMENT_NAME || 'gpt-5.4';
+  return process.env.AI_FALLBACK_MODEL || (process.env.NVIDIA_API_KEY ? DEFAULT_MODEL : '') || process.env.AZURE_OPENAI_DEPLOYMENT_NAME || 'gpt-5.4';
 }
