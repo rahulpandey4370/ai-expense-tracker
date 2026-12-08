@@ -102,7 +102,10 @@ export interface ActivityItem {
   groupEmoji: string | null;
   emoji: string | null;
   paidByMe: boolean;
-  kind: 'expense' | 'settlement';
+  /** 'event' rows come from the split_activity log (member/group changes, edits, deletions). */
+  kind: 'expense' | 'settlement' | 'event';
+  /** For kind 'event': the split_activity kind, e.g. 'member_added', 'expense_deleted'. */
+  event?: string;
   title: string;
   who: string;
   amount: number;

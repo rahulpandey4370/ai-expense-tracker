@@ -30,3 +30,25 @@ export function pageOf<T>(items: T[], page: number, size = 50): { items: T[]; pa
   const p = Math.min(Math.max(0, page), pages - 1);
   return { items: items.slice(p * size, (p + 1) * size), page: p, pages };
 }
+
+/** Runs of items sharing a calendar day, in the order given (newest first for the home feed). */
+export function groupByDay(items: ActivityItem[]): { day: string; items: ActivityItem[] }[] {
+  const out: { day: string; items: ActivityItem[] }[] = [];
+  for (const i of items) {
+    const last = out[out.length - 1];
+    if (last && last.day === i.date) last.items.push(i);
+    else out.push({ day: i.date, items: [i] });
+  }
+  return out;
+}
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** "Today" / "Yesterday" / "Mon, 2 Dec" style label for a YYYY-MM-DD day, Splitwise-activity style. */
+export function dayLabel(ymdDate: string, today = ymd(new Date())): string {
+  if (ymdDate === today) return 'Today';
+  const d = new Date(`${today}T00:00:00`);
+  d.setDate(d.getDate() - 1);
+  if (ymdDate === ymd(d)) return 'Yesterday';
+  return new Date(`${ymdDate}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+}

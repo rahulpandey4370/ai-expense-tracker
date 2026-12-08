@@ -1,6 +1,6 @@
 // npx tsx src/lib/split/feed.check.ts
 import assert from 'node:assert/strict';
-import { feedMonths, feedNet, filterActivity, monthRange, pageOf } from './feed';
+import { dayLabel, feedMonths, feedNet, filterActivity, groupByDay, monthRange, pageOf } from './feed';
 import type { ActivityItem } from './types';
 
 const a = (id: string, groupId: string, date: string, people: string[]): ActivityItem => ({
@@ -42,5 +42,22 @@ assert.deepEqual([pageOf(many, 2).items.length, pageOf(many, 2).pages, pageOf(ma
 assert.equal(pageOf(many, 9).page, 2); // past the end (e.g. after deletes) → last page
 assert.equal(pageOf(many, -1).page, 0);
 assert.deepEqual(pageOf([], 0), { items: [], page: 0, pages: 1 });
+
+// day grouping: runs of same-day items, order preserved
+const days = groupByDay([
+  a('x', 'goa', '2026-11-03', []), a('y', 'goa', '2026-11-03', []),
+  { ...a('z', 'flat', '2026-11-01', []), kind: 'event' as const },
+  a('w', 'goa', '2026-10-30', []),
+]);
+assert.deepEqual(days.map(d => [d.day, d.items.map(i => i.id)]), [
+  ['2026-11-03', ['x', 'y']], ['2026-11-01', ['z']], ['2026-10-30', ['w']],
+]);
+assert.deepEqual(groupByDay([]), []);
+
+// day labels: relative near today, absolute otherwise
+assert.equal(dayLabel('2026-12-08', '2026-12-08'), 'Today');
+assert.equal(dayLabel('2026-12-07', '2026-12-08'), 'Yesterday');
+const older = dayLabel('2026-11-30', '2026-12-08');
+assert.ok(!['Today', 'Yesterday'].includes(older) && older.includes('30'), older);
 
 console.log('ok');

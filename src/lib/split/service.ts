@@ -28,6 +28,25 @@ async function must<T>(q: PromiseLike<{ data: T | null; error: { message: string
   return data as T;
 }
 
+// ---------- activity log ----------
+
+/**
+ * split_activity row for changes the ledger tables can't show on their own (members added,
+ * expenses deleted, …). Expenses and settlements are rendered from their own tables, so they are
+ * not logged here. Best-effort: if supabase/split-activity.sql hasn't been run yet, the insert
+ * fails and the app carries on without logged events.
+ */
+async function logEvent(groupId: string, kind: string, actor: string | null, payload: { text: string; emoji: string; actorName: string; people?: string[]; amount?: number }) {
+  try {
+    await db().from('split_activity').insert({
+      id: cuid(), group_id: groupId, kind, actor,
+      payload: { ...payload, people: payload.people ?? [] }, created_at: nowIso(),
+    });
+  } catch (e) {
+    console.warn('split activity log:', (e as Error).message);
+  }
+}
+
 // ---------- loading ----------
 
 interface Loaded {
@@ -129,7 +148,17 @@ export async function getHome(user: SessionUser): Promise<HomeData> {
     await db().from('split_members').update({ user_id: user.id, email: user.email.toLowerCase() })
       .eq('is_owner', true).is('user_id', null).is('email', null);
   }
-  const loaded = await loadGroups(await myGroupIds(user));
+  const groupIds = await myGroupIds(user);
+  const loaded = await loadGroups(groupIds);
+  // Logged events (members, group changes, edits, deletions) on top of the ledger-derived rows.
+  // Best-effort: the feed still works before supabase/split-activity.sql has been run.
+  let events: any[] = [];
+  if (groupIds.length > 0) {
+    try {
+      events = await must<any[]>(db().from('split_activity').select('*').in('group_id', groupIds)
+        .order('created_at', { ascending: false }).limit(1500));
+    } catch { events = []; }
+  }
   const groups: GroupSummary[] = [];
   const people = new Map<string, PersonBalance>();
   const activity: ActivityItem[] = [];
@@ -192,6 +221,16 @@ export async function getHome(user: SessionUser): Promise<HomeData> {
         date: s.date, people: keysOf([s.from, s.to]),
       });
     }
+    for (const ev of events) {
+      if (ev.group_id !== g.id) continue;
+      const p = ev.payload ?? {};
+      activity.push({
+        id: ev.id, groupId: g.id, groupName: g.name, groupEmoji: g.emoji, emoji: p.emoji ?? 'ℹ️', paidByMe: false,
+        kind: 'event', event: ev.kind, title: typeof p.text === 'string' ? p.text : 'did something',
+        who: p.actorName ?? 'Someone', amount: Number(p.amount ?? 0), myImpact: 0,
+        at: ev.created_at, date: String(ev.created_at).slice(0, 10), people: keysOf(p.people ?? []),
+      });
+    }
   }
 
   const peopleList = [...people.values()].sort((a, b) => Math.abs(b.net) - Math.abs(a.net) || a.name.localeCompare(b.name));
@@ -240,6 +279,7 @@ export async function createGroup(user: SessionUser, input: { name: string; emoj
       .map(m => ({ id: cuid(), group_id: id, name: m.name, email: m.email?.toLowerCase() || null, user_id: null, is_owner: false, created_at: now })),
   ];
   await must(db().from('split_members').insert(rows));
+  await logEvent(id, 'group_created', user.id, { text: 'created this group', emoji: '🎉', actorName: user.name, people: rows.map(r => r.id) });
   return { id };
 }
 
@@ -250,13 +290,21 @@ async function manage(access: Access, groupId: string) {
 }
 
 export async function updateGroup(access: Access, groupId: string, patch: { name?: string; emoji?: string | null; kind?: GroupKind; archived?: boolean }) {
-  await manage(access, groupId);
+  const o = await manage(access, groupId);
   const row: Record<string, unknown> = { updated_at: nowIso() };
   if (patch.name !== undefined) row.name = patch.name;
   if (patch.emoji !== undefined) row.emoji = patch.emoji;
   if (patch.kind !== undefined) row.kind = patch.kind;
   if (patch.archived !== undefined) row.archived_at = patch.archived ? nowIso() : null;
   await must(db().from('split_groups').update(row).eq('id', groupId));
+  const me = o.me;
+  if (patch.archived !== undefined) {
+    await logEvent(groupId, 'group_updated', me?.id ?? null, { text: patch.archived ? 'archived the group' : 'unarchived the group', emoji: patch.archived ? '🗃️' : '📂', actorName: me?.name ?? 'Someone' });
+  } else if (patch.name !== undefined && patch.name !== o.group.name) {
+    await logEvent(groupId, 'group_updated', me?.id ?? null, { text: `renamed the group to "${patch.name}"`, emoji: '✏️', actorName: me?.name ?? 'Someone' });
+  } else if (patch.name !== undefined || patch.emoji !== undefined || patch.kind !== undefined) {
+    await logEvent(groupId, 'group_updated', me?.id ?? null, { text: 'updated the group', emoji: '✏️', actorName: me?.name ?? 'Someone' });
+  }
   return { ok: true };
 }
 
@@ -277,6 +325,7 @@ export async function addMember(access: Access, groupId: string, input: { name: 
   if (email && active(o.members).some(m => m.email === email)) throw new SplitError(400, 'That email is already in this group.');
   const id = cuid();
   await must(db().from('split_members').insert({ id, group_id: groupId, name: input.name, email, upi_id: input.upiId || null, created_at: nowIso() }));
+  await logEvent(groupId, 'member_added', o.me?.id ?? null, { text: `added ${input.name} to the group`, emoji: '👋', actorName: o.me?.name ?? 'Someone', people: [id] });
   return { id };
 }
 
@@ -289,6 +338,8 @@ export async function updateMember(access: Access, groupId: string, memberId: st
   if (input.email !== undefined) row.email = input.email?.trim().toLowerCase() || null;
   if (input.upiId !== undefined) row.upi_id = input.upiId || null;
   await must(db().from('split_members').update(row).eq('id', memberId).eq('group_id', groupId));
+  const old = o.members.find(m => m.id === memberId);
+  await logEvent(groupId, 'member_updated', o.me?.id ?? null, { text: `updated ${old?.name ?? input.name ?? 'someone'}'s details`, emoji: '✏️', actorName: o.me?.name ?? 'Someone', people: [memberId] });
   return { ok: true };
 }
 
@@ -298,6 +349,8 @@ export async function removeMember(access: Access, groupId: string, memberId: st
   const { balances } = ledgerOf(groupId, o.loaded);
   if (Math.abs(balances[memberId] ?? 0) >= 0.01) throw new SplitError(400, 'Settle up with this person before removing them.');
   await must(db().from('split_members').update({ removed_at: nowIso() }).eq('id', memberId).eq('group_id', groupId));
+  const gone = o.members.find(m => m.id === memberId);
+  await logEvent(groupId, 'member_removed', o.me?.id ?? null, { text: `removed ${gone?.name ?? 'someone'} from the group`, emoji: '🚪', actorName: o.me?.name ?? 'Someone', people: [memberId] });
   return { ok: true };
 }
 
@@ -415,6 +468,13 @@ export async function saveExpense(access: Access, input: SaveExpenseInput) {
   if (isOwner && input.paidWith?.id && existing?.transaction_id && !input.spending) {
     await must(db().from('transactions').update({ payment_method_id: input.paidWith.id }).eq('id', existing.transaction_id));
   }
+  if (existing) {
+    // New expenses render from the ledger itself; only edits need a log row.
+    await logEvent(input.groupId, 'expense_edited', o.me.id, {
+      text: `edited "${input.description}"`, emoji: input.emoji ?? '🧾', actorName: o.me.name,
+      people: [input.paidBy, ...input.participants], amount: input.amount,
+    });
+  }
   return { id };
 }
 
@@ -424,6 +484,10 @@ export async function deleteExpense(access: Access, groupId: string, expenseId: 
   const e = o.loaded.expenses.find(x => x.id === expenseId);
   if (!e) throw new SplitError(404, 'Expense not found.');
   await must(db().from('split_expenses').delete().eq('id', expenseId).eq('group_id', groupId));
+  await logEvent(groupId, 'expense_deleted', o.me?.id ?? null, {
+    text: `deleted "${e.description}"`, emoji: '🗑️', actorName: o.me?.name ?? 'Someone',
+    people: [e.paid_by, ...Object.keys(sharesOf(e))], amount: Number(e.amount),
+  });
   if (e.meta?.receipt) await removeReceipt(e.meta.receipt);
   // Only the owner removes their own personal transaction; for anyone else the FK just unlinks it.
   // One that existed before it was split goes back to a plain transaction instead.
@@ -508,8 +572,12 @@ export async function settle(access: Access, input: { groupId: string; from: str
 
 export async function deleteSettlement(access: Access, groupId: string, settlementId: string) {
   const o = await openGroup(access, groupId);
-  if (!o.loaded.settlements.some(s => s.id === settlementId)) throw new SplitError(404, 'Payment not found.');
+  const s = o.loaded.settlements.find(x => x.id === settlementId);
+  if (!s) throw new SplitError(404, 'Payment not found.');
   await must(db().from('split_settlements').delete().eq('id', settlementId).eq('group_id', groupId));
+  await logEvent(groupId, 'settlement_deleted', o.me?.id ?? null, {
+    text: 'removed a payment', emoji: '🗑️', actorName: o.me?.name ?? 'Someone', people: [s.from_member, s.to_member], amount: Number(s.amount),
+  });
   return { ok: true };
 }
 

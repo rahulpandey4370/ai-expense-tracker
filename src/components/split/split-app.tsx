@@ -3,7 +3,7 @@
 import './split.css';
 import { Suspense, useEffect, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { BarChart3, Bell, Check, FileUp, Home, Loader2, LogIn, LogOut, Search, User, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Check, FileUp, Home, Loader2, LogIn, LogOut, Search, User, Users, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useHideOnScroll } from '@/hooks/use-hide-on-scroll';
 import { useAuth } from '@/contexts/AuthContext';
@@ -13,13 +13,14 @@ import { Sidekick } from './sidekick';
 import { ImportSheet } from './import-sheet';
 import { GroupView } from './group-view';
 import { PersonView } from './person-view';
-import { ActivityTab, HomeTab, InsightsTab, PeopleTab } from './home-tabs';
+import { ActivityTab, ActivityView, HomeTab, InsightsTab, PeopleTab } from './home-tabs';
 import { useSplitHome } from './use-split';
 
-type Tab = 'home' | 'people' | 'insights' | 'you';
+type Tab = 'home' | 'people' | 'activity' | 'insights' | 'you';
 const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'people', label: 'People', icon: Users },
+  { id: 'activity', label: 'Activity', icon: Activity },
   { id: 'insights', label: 'Insights', icon: BarChart3 },
   { id: 'you', label: 'You', icon: User },
 ];
@@ -111,6 +112,8 @@ function SplitAppInner({ mode }: { mode: 'owner' | 'friend' }) {
         </EmptyState>
       ) : tab === 'people' ? (
         <PeopleTab data={home.data} onOpenGroup={openGroup} onOpenPerson={k => go({ p: k })} />
+      ) : tab === 'activity' ? (
+        <ActivityView data={home.data} onOpenGroup={openGroup} onOpenExpense={openExpense} />
       ) : tab === 'insights' ? (
         <InsightsTab data={home.data} />
       ) : (

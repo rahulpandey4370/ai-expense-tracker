@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { useEffect } from 'react';
 import { ChevronDown, ChevronRight, FileUp, Loader2, Plus, X } from 'lucide-react';
 import { ImportSheet } from './import-sheet';
-import type { GroupKind, GroupSummary, HomeData } from '@/lib/split/types';
+import type { ActivityItem, GroupKind, GroupSummary, HomeData } from '@/lib/split/types';
 import { ExpenseSheet, type ExpenseDraft } from './expense-sheet';
 import { VoiceSheet } from './voice-sheet';
 import { useToast } from '@/hooks/use-toast';
 import { Avatar, BalanceText, EmptyState, KIND_EMOJI, KIND_LABEL, SplitSheet, inr, monthLabel, prettyDate, todayYmd } from './bits';
 import { useSplitAction, useSplitGroup } from './use-split';
-import { feedMonths, feedNet, filterActivity, monthRange, type FeedFilter } from '@/lib/split/feed';
+import { dayLabel, feedMonths, feedNet, filterActivity, groupByDay, monthRange, pageOf, type FeedFilter } from '@/lib/split/feed';
 import { FeedSheet, Hero } from './hero';
 import { homeLines } from '@/lib/split/hero-lines';
 
@@ -167,10 +167,10 @@ export function HomeTab({ data, onOpenGroup, onOpenExpense, query }: {
                   onClick={() => (a.kind === 'expense' ? onOpenExpense(a.groupId, a.id) : onOpenGroup(a.groupId))}>
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--s-line)] bg-[var(--s-card)] text-xl" aria-hidden>{a.emoji ?? '🧾'}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{a.title}</span>
+                    <span className="block truncate font-semibold">{a.kind === 'event' ? `${a.who} ${a.title}` : a.title}</span>
                     <span className="flex items-center gap-1.5 text-xs">
                       <span className="s-group-chip">{a.groupName}</span>
-                      <span className="s-muted truncate">{a.kind === 'settlement' ? prettyDate(a.date) : `${a.paidByMe ? 'You' : a.who} paid ${inr(a.amount)} · ${prettyDate(a.date)}`}</span>
+                      <span className="s-muted truncate">{a.kind === 'settlement' || a.kind === 'event' ? prettyDate(a.date) : `${a.paidByMe ? 'You' : a.who} paid ${inr(a.amount)} · ${prettyDate(a.date)}`}</span>
                     </span>
                   </span>
                   {Math.abs(a.myImpact) >= 0.01 && (
@@ -293,9 +293,9 @@ export function ActivityTab({ data, onOpenGroup }: { data: HomeData; onOpenGroup
       {data.activity.map(a => (
         <li key={a.id}>
           <button type="button" onClick={() => onOpenGroup(a.groupId)} className="s-row w-full text-left hover:bg-[var(--s-tint)]">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--s-tint)]" aria-hidden>{a.kind === 'settlement' ? '💸' : '🧾'}</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--s-tint)]" aria-hidden>{a.emoji ?? (a.kind === 'settlement' ? '💸' : '🧾')}</span>
             <span className="min-w-0 flex-1 text-sm">
-              <span className="block truncate font-medium">{a.kind === 'expense' ? `${a.who} added "${a.title}"` : a.title}</span>
+              <span className="block truncate font-medium">{a.kind === 'expense' ? `${a.who} added "${a.title}"` : a.kind === 'event' ? `${a.who} ${a.title}` : a.title}</span>
               <span className="s-muted block text-xs">{a.groupName} · {new Date(a.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · {inr(a.amount)}</span>
             </span>
             {Math.abs(a.myImpact) >= 0.01 && (
@@ -307,6 +307,101 @@ export function ActivityTab({ data, onOpenGroup }: { data: HomeData; onOpenGroup
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Splitwise-style Activity tab: everything that happened across the groups — expenses, payments,
+ * members, edits and deletions — newest first, grouped by day, with filters and Show more paging.
+ */
+export function ActivityView({ data, onOpenGroup, onOpenExpense }: {
+  data: HomeData; onOpenGroup: (id: string) => void; onOpenExpense: (groupId: string, expenseId: string) => void;
+}) {
+  const [filter, setFilter] = useState<FeedFilter>({});
+  const [time, setTime] = useState(''); // '' any · 'YYYY-MM'
+  const [page, setPage] = useState(0);
+  const filtering = !!(filter.groupId || filter.person || filter.from || filter.to);
+  const feed = filterActivity(data.activity, filter);
+  const { items: shown, pages } = pageOf(feed, page, 30);
+  const months = feedMonths(data.activity);
+  const thisMonth = todayYmd().slice(0, 7);
+  const shownNet = feedNet(feed);
+
+  // A new filter starts back at the top of the list.
+  useEffect(() => setPage(0), [filter.groupId, filter.person, filter.from, filter.to, time]);
+
+  const pickTime = (v: string) => {
+    setTime(v);
+    setFilter(f => ({ ...f, ...(v === '' ? { from: undefined, to: undefined } : monthRange(v)) }));
+  };
+  const clear = () => { setFilter({}); setTime(''); };
+
+  if (data.activity.length === 0) {
+    return <EmptyState title={<>All <em>quiet</em></>} body="Expenses, payments and group changes from your groups will show up here." />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter activity">
+        <FilterChip label="Group" value={filter.groupId ?? ''} onChange={v => setFilter(f => ({ ...f, groupId: v || undefined }))}
+          options={[['', 'All groups'], ...data.groups.map(g => [g.id, g.name] as [string, string])]} />
+        <FilterChip label="Person" value={filter.person ?? ''} onChange={v => setFilter(f => ({ ...f, person: v || undefined }))}
+          options={[['', 'Everyone'], ...data.people.map(p => [p.key, p.name] as [string, string])]} />
+        <FilterChip label="When" value={time} onChange={pickTime}
+          options={[['', 'Any time'], ...months.map(m => [m, m === thisMonth ? 'This month' : monthLabel(`${m}-01`)] as [string, string])]} />
+        {filtering && <button type="button" className="s-chip inline-flex shrink-0 items-center gap-1" onClick={clear}><X className="h-3 w-3" />Clear</button>}
+      </div>
+
+      {filtering && feed.length > 0 && (
+        <p className="s-muted px-1 text-xs">
+          {feed.length} {feed.length === 1 ? 'entry' : 'entries'} · {Math.abs(shownNet) < 0.01 ? 'evens out' : shownNet > 0 ? <>you lent <span className="s-owed font-semibold">{inr(shownNet)}</span></> : <>you owe <span className="s-owe font-semibold">{inr(shownNet)}</span></>}
+        </p>
+      )}
+
+      {feed.length === 0 ? (
+        <p className="s-muted px-1 py-5 text-sm">Nothing matches.</p>
+      ) : (
+        <div className="s-card overflow-hidden">
+          {groupByDay(shown).map(day => (
+            <div key={day.day}>
+              <p className="s-muted border-b border-[var(--s-line)] bg-[var(--s-tint)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide">{dayLabel(day.day)}</p>
+              <ul>
+                {day.items.map(a => (
+                  <li key={a.id}>
+                    <button type="button" className="s-row w-full text-left hover:bg-[var(--s-tint)]"
+                      onClick={() => (a.kind === 'expense' ? onOpenExpense(a.groupId, a.id) : onOpenGroup(a.groupId))}>
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--s-line)] bg-[var(--s-card)] text-xl" aria-hidden>{a.emoji ?? (a.kind === 'settlement' ? '💸' : '🧾')}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">
+                          {a.kind === 'expense' ? <>{a.paidByMe ? 'You' : a.who} added &ldquo;{a.title}&rdquo;</> : a.kind === 'event' ? <>{a.who} {a.title}</> : a.title}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-xs">
+                          <span className="s-group-chip">{a.groupName}</span>
+                          <span className="s-muted truncate">
+                            {a.kind !== 'settlement' && a.amount > 0 && <>{inr(a.amount)} · </>}
+                            {new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        </span>
+                      </span>
+                      {a.kind !== 'event' && Math.abs(a.myImpact) >= 0.01 && (
+                        <span className="text-right">
+                          <span className={`block text-sm font-bold tabular-nums ${a.myImpact > 0 ? 's-owed' : 's-owe'}`}>{a.myImpact > 0 ? '+' : '−'}{inr(a.myImpact)}</span>
+                          <span className="s-muted text-[11px]">{a.kind === 'settlement' ? (a.myImpact > 0 ? 'received' : 'paid back') : a.myImpact > 0 ? 'you lent' : 'you owe'}</span>
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {page + 1 < pages && (
+        <button type="button" className="s-pill w-full" onClick={() => setPage(p => p + 1)}>Show more</button>
+      )}
+    </div>
   );
 }
 
